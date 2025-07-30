@@ -9,6 +9,7 @@ import (
 	"simple-notes/internal/app/middleware"
 	"simple-notes/internal/features/admin"
 	"simple-notes/internal/features/auth"
+	"simple-notes/internal/features/dashboard"
 	"simple-notes/internal/features/notes"
 )
 
@@ -30,6 +31,11 @@ func Setup(app *fiber.App, pool *pgxpool.Pool, logg *zap.Logger, cfg *config.Con
 	adminService := admin.NewService(adminRepo, logg)
 	adminHandler := admin.NewHandler(adminService)
 
+	// Dashboard
+	dashboardRepo := dashboard.NewRepository(pool)
+	dashboardService := dashboard.NewService(dashboardRepo)
+	dashboardHandler := dashboard.NewHandler(dashboardService)
+
 	v1.Post("/auth/register", authHandler.Register)
 	v1.Post("/auth/login", authHandler.Login)
 	v1.Post("/auth/refresh", authHandler.Refresh)
@@ -43,9 +49,19 @@ func Setup(app *fiber.App, pool *pgxpool.Pool, logg *zap.Logger, cfg *config.Con
 	notesGroup.Put("/:id", notesHandler.Update)
 	notesGroup.Delete("/:id", notesHandler.Delete)
 
+	// Dashboard routes (authenticated)
+	dashboardGroup := v1.Group("/dashboard", middleware.JWT(cfg.JWTSecret))
+
+	dashboardGroup.Get("/statistics", dashboardHandler.GetStatistics)
+	dashboardGroup.Get("/analytics/users", dashboardHandler.GetUserAnalytics)
+	dashboardGroup.Get("/analytics/notes", dashboardHandler.GetNotesAnalytics)
+	dashboardGroup.Get("/health", dashboardHandler.GetSystemHealth)
+	dashboardGroup.Get("/activities", dashboardHandler.GetRecentActivities)
+	dashboardGroup.Get("/config", dashboardHandler.GetDashboardConfig)
+	dashboardGroup.Put("/config", dashboardHandler.UpdateDashboardConfig)
+
 	// Admin routes (authenticated + admin role)
 	adminGroup := v1.Group("/admin", middleware.JWT(cfg.JWTSecret), middleware.RequireRole("admin"))
-
 
 	adminGroup.Get("/users", adminHandler.ListUsers)
 	adminGroup.Get("/users/:userId/notes", adminHandler.ListNotesByUser)
