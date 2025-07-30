@@ -1,0 +1,2 @@
+ALTER TABLE login_activities
+DROP COLUMN IF EXISTS ip;
