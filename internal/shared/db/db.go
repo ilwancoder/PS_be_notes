@@ -7,7 +7,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func NewPool(url string) (*pgxpool.Pool, error) {
+// Pool is an alias for pgxpool.Pool for convenience
+type Pool = pgxpool.Pool
+
+// NewPool creates a new database connection pool
+func NewPool(url string) (*Pool, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err

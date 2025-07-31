@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
 	"simple-notes/internal/app/config"
@@ -31,57 +32,89 @@ func main() {
 	// Init logger
 	logg := logger.New(cfg.Env == "development")
 
+	// Connect to database
 	pool, err := db.NewPool(cfg.DatabaseURL)
 	if err != nil {
 		logg.Fatal("Failed to connect to database", zap.Error(err))
 	}
 	defer pool.Close()
 
-	if err := migration.Run(cfg.DatabaseURL, logg); err != nil {
-		logg.Fatal("Failed to run migrations", zap.Error(err))
-	}
-
-	// Run seeding
-	if err := seeding.Run(pool, logg); err != nil {
-		logg.Fatal("Failed to run seeding", zap.Error(err))
-	}
-
-	// Run indexing
-	if err := indexing.Run(pool, logg); err != nil {
-		logg.Fatal("Failed to run indexing", zap.Error(err))
+	// Run database operations
+	if err := runDatabaseOperations(cfg, pool, logg); err != nil {
+		logg.Fatal("Failed to run database operations", zap.Error(err))
 	}
 
 	// Build Fiber app
 	app := fiber.New(fiber.Config{
-		AppName: "Simple Notes API",
+		AppName:        "Simple Notes API",
+		ReadBufferSize: 16384, // Increased to handle larger headers
 	})
 
+	// Configure middleware
+	setupMiddleware(app)
+
+	// Setup routes using new router structure
+	apiRouter := router.New(app, pool, logg, cfg)
+	apiRouter.Setup()
+
+	// Start server with graceful shutdown
+	startServer(app, cfg, logg)
+}
+
+// runDatabaseOperations handles all database setup operations
+func runDatabaseOperations(cfg *config.Config, pool *pgxpool.Pool, logg *zap.Logger) error {
+	// Run migrations
+	if err := migration.Run(cfg.DatabaseURL, logg); err != nil {
+		return err
+	}
+
+	// Run seeding
+	if err := seeding.Run(pool, logg); err != nil {
+		return err
+	}
+
+	// Run indexing
+	if err := indexing.Run(pool, logg); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// setupMiddleware configures global middleware
+func setupMiddleware(app *fiber.App) {
 	// Enable CORS
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: []string{"*"},
-		AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization", "x-app-name", "x-app-version"},
 		AllowMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 	}))
+}
 
-	// Setup routes
-	router.Setup(app, pool, logg, cfg)
-
-	// Graceful shutdown
+// startServer starts the server with graceful shutdown
+func startServer(app *fiber.App, cfg *config.Config, logg *zap.Logger) {
+	// Start server in goroutine
 	go func() {
+		logg.Info("Starting server", zap.String("port", cfg.Port))
 		if err := app.Listen(":" + cfg.Port); err != nil {
 			logg.Fatal("Server failed", zap.Error(err))
 		}
 	}()
 
+	// Wait for interrupt signal for graceful shutdown
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
-	_ = <-c
+	<-c
 
+	logg.Info("Shutting down server...")
+
+	// Graceful shutdown with timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
 	if err := app.ShutdownWithContext(ctx); err != nil {
 		logg.Error("Server shutdown error", zap.Error(err))
+	} else {
+		logg.Info("Server stopped gracefully")
 	}
-
-	logg.Info("Server stopped gracefully")
 }

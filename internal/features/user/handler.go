@@ -1,0 +1,175 @@
+package user
+
+import (
+	"simple-notes/internal/shared/response"
+	"strconv"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+type Handler struct {
+	service *Service
+}
+
+func NewHandler(s *Service) *Handler {
+	return &Handler{service: s}
+}
+
+// CreateUser - Admin creates user (different from self-registration)
+func (h *Handler) CreateUser(c fiber.Ctx) error {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := c.Bind().Body(&req); err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Invalid request body", nil)
+	}
+
+	if req.Email == "" || req.Password == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Email and password are required", nil)
+	}
+
+	// Default role if not specified
+	if req.Role == "" {
+		req.Role = "user"
+	}
+
+	user, err := h.service.CreateUser(req.Email, req.Password, req.Role)
+	if err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusCreated, true, "User created successfully", user)
+}
+
+// ListUsers - Admin lists all users
+func (h *Handler) ListUsers(c fiber.Ctx) error {
+	// Parse query parameters for pagination
+	page, _ := strconv.Atoi(c.Query("page", "1"))
+	limit, _ := strconv.Atoi(c.Query("limit", "10"))
+	
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+
+	users, total, err := h.service.ListUsers(page, limit)
+	if err != nil {
+		return response.JSON(c, fiber.StatusInternalServerError, false, err.Error(), nil)
+	}
+
+	result := map[string]interface{}{
+		"users": users,
+		"pagination": map[string]interface{}{
+			"page":  page,
+			"limit": limit,
+			"total": total,
+		},
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "Users retrieved successfully", result)
+}
+
+// ListUsersWithStats - Admin lists all users with detailed statistics
+func (h *Handler) ListUsersWithStats(c fiber.Ctx) error {
+	// Parse query parameters for pagination
+	page, _ := strconv.Atoi(c.Query("page", "1"))
+	limit, _ := strconv.Atoi(c.Query("limit", "10"))
+	
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+
+	result, err := h.service.ListUsersWithStats(page, limit)
+	if err != nil {
+		return response.JSON(c, fiber.StatusInternalServerError, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "Users with statistics retrieved successfully", result)
+}
+
+// GetUser - Admin gets user by ID
+func (h *Handler) GetUser(c fiber.Ctx) error {
+	userID := c.Params("id")
+	if userID == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "User ID is required", nil)
+	}
+
+	user, err := h.service.GetUser(userID)
+	if err != nil {
+		return response.JSON(c, fiber.StatusNotFound, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "User retrieved successfully", user)
+}
+
+// UpdateUser - Admin updates user
+func (h *Handler) UpdateUser(c fiber.Ctx) error {
+	userID := c.Params("id")
+	if userID == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "User ID is required", nil)
+	}
+
+	var req struct {
+		Email    *string `json:"email,omitempty"`
+		Password *string `json:"password,omitempty"`
+		Role     *string `json:"role,omitempty"`
+	}
+	if err := c.Bind().Body(&req); err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Invalid request body", nil)
+	}
+
+	user, err := h.service.UpdateUser(userID, req.Email, req.Password, req.Role)
+	if err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "User updated successfully", user)
+}
+
+// DeleteUser - Admin deletes user
+func (h *Handler) DeleteUser(c fiber.Ctx) error {
+	userID := c.Params("id")
+	if userID == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "User ID is required", nil)
+	}
+
+	err := h.service.DeleteUser(userID)
+	if err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "User deleted successfully", nil)
+}
+
+// ChangeUserRole - Admin changes user role
+func (h *Handler) ChangeUserRole(c fiber.Ctx) error {
+	userID := c.Params("id")
+	if userID == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "User ID is required", nil)
+	}
+
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := c.Bind().Body(&req); err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Invalid request body", nil)
+	}
+
+	if req.Role == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Role is required", nil)
+	}
+
+	user, err := h.service.ChangeUserRole(userID, req.Role)
+	if err != nil {
+		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
+	}
+
+	return response.JSON(c, fiber.StatusOK, true, "User role updated successfully", user)
+}

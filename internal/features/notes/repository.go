@@ -44,7 +44,7 @@ func (r *Repository) ListByUser(userId string) ([]*notes.Note, error) {
 	return noteList, nil
 }
 
-func (r *Repository) FindByID(id string) (*notes.Note, error) {
+func (r *Repository) GetByID(id string) (*notes.Note, error) {
 	note := &notes.Note{}
 	err := r.pool.QueryRow(context.Background(), `
 		SELECT id, user_id, title, content, created_at, updated_at 

@@ -6,63 +6,34 @@ import (
 	"go.uber.org/zap"
 
 	"simple-notes/internal/app/config"
-	"simple-notes/internal/app/middleware"
-	"simple-notes/internal/features/admin"
-	"simple-notes/internal/features/auth"
-	"simple-notes/internal/features/dashboard"
-	"simple-notes/internal/features/notes"
 )
 
-func Setup(app *fiber.App, pool *pgxpool.Pool, logg *zap.Logger, cfg *config.Config) {
-	v1 := app.Group("/v1")
+// Router holds all dependencies needed for routing
+type Router struct {
+	app  *fiber.App
+	pool *pgxpool.Pool
+	log  *zap.Logger
+	cfg  *config.Config
+}
 
-	// Auth 
-	authRepo := auth.NewRepository(pool)
-	authService := auth.NewService(authRepo, cfg.JWTSecret, logg)
-	authHandler := auth.NewHandler(authService)
+// New creates a new router instance
+func New(app *fiber.App, pool *pgxpool.Pool, log *zap.Logger, cfg *config.Config) *Router {
+	return &Router{
+		app:  app,
+		pool: pool,
+		log:  log,
+		cfg:  cfg,
+	}
+}
 
-	// Notes
-	notesRepo := notes.NewRepository(pool)
-	notesService := notes.NewService(notesRepo, logg)
-	notesHandler := notes.NewHandler(notesService)
+// Setup configures all routes by access level
+func (r *Router) Setup() {
+	// Create API version group
+	v1 := r.app.Group("/api/v1")
 
-	// Admin
-	adminRepo := admin.NewRepository(pool)
-	adminService := admin.NewService(adminRepo, logg)
-	adminHandler := admin.NewHandler(adminService)
-
-	// Dashboard
-	dashboardRepo := dashboard.NewRepository(pool)
-	dashboardService := dashboard.NewService(dashboardRepo)
-	dashboardHandler := dashboard.NewHandler(dashboardService)
-
-	v1.Post("/auth/register", authHandler.Register)
-	v1.Post("/auth/login", authHandler.Login)
-	v1.Post("/auth/refresh", authHandler.Refresh)
-
-	// Notes routes (authenticated)
-	notesGroup := v1.Group("/notes", middleware.JWT(cfg.JWTSecret))
-
-	notesGroup.Post("/", notesHandler.Create)
-	notesGroup.Get("/", notesHandler.List)
-	notesGroup.Get("/:id", notesHandler.Get)
-	notesGroup.Put("/:id", notesHandler.Update)
-	notesGroup.Delete("/:id", notesHandler.Delete)
-
-	// Dashboard routes (authenticated)
-	dashboardGroup := v1.Group("/dashboard", middleware.JWT(cfg.JWTSecret))
-
-	dashboardGroup.Get("/statistics", dashboardHandler.GetStatistics)
-	dashboardGroup.Get("/analytics/users", dashboardHandler.GetUserAnalytics)
-	dashboardGroup.Get("/analytics/notes", dashboardHandler.GetNotesAnalytics)
-	dashboardGroup.Get("/health", dashboardHandler.GetSystemHealth)
-	dashboardGroup.Get("/activities", dashboardHandler.GetRecentActivities)
-	dashboardGroup.Get("/config", dashboardHandler.GetDashboardConfig)
-	dashboardGroup.Put("/config", dashboardHandler.UpdateDashboardConfig)
-
-	// Admin routes (authenticated + admin role)
-	adminGroup := v1.Group("/admin", middleware.JWT(cfg.JWTSecret), middleware.RequireRole("admin"))
-
-	adminGroup.Get("/users", adminHandler.ListUsers)
-	adminGroup.Get("/users/:userId/notes", adminHandler.ListNotesByUser)
+	// Setup route groups by access level
+	r.setupPublicRoutes(v1)     // No authentication required
+	r.setupProtectedRoutes(v1)  // JWT required (any role)
+	r.setupAdminRoutes(v1)      // JWT + admin role required
+	r.setupUserRoutes(v1)       // JWT + user role required (admin cannot access)
 }

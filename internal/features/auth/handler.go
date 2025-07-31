@@ -15,6 +15,7 @@ func NewHandler(s *Service) *Handler {
 	return &Handler{service: s}
 }
 
+// Register - Public user registration
 func (h *Handler) Register(c fiber.Ctx) error {
 	var req struct {
 		Email    string `json:"email"`
@@ -30,11 +31,12 @@ func (h *Handler) Register(c fiber.Ctx) error {
 
 	user, err := h.service.Register(req.Email, req.Password)
 	if err != nil {
-		return response.JSON(c, fiber.StatusInternalServerError, false, err.Error(), nil)
+		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
-	return response.JSON(c, fiber.StatusCreated, true, "User registered", user)
+	return response.JSON(c, fiber.StatusCreated, true, "User registered successfully", user)
 }
 
+// Login - User authentication
 func (h *Handler) Login(c fiber.Ctx) error {
 	var req struct {
 		Email    string `json:"email"`
@@ -58,6 +60,7 @@ func (h *Handler) Login(c fiber.Ctx) error {
 	return response.JSON(c, fiber.StatusOK, true, "Login successful", map[string]string{"token": token})
 }
 
+// Refresh - Token refresh
 func (h *Handler) Refresh(c fiber.Ctx) error {
 	var req struct {
 		Token string `json:"token"`

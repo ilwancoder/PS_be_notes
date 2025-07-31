@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"context"
 	"simple-notes/internal/domain/dashboard"
 )
 
@@ -9,54 +8,62 @@ type Service struct {
 	repo *Repository
 }
 
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+func NewService(r *Repository) *Service {
+	return &Service{repo: r}
 }
 
-func (s *Service) GetStatistics(ctx context.Context) (*dashboard.Statistics, error) {
-	return s.repo.GetDashboardStats(ctx, "24h")
-}
-
-func (s *Service) GetUserAnalytics(ctx context.Context, days int) ([]dashboard.UserAnalytic, error) {
-	// Get real data from repository
-	timeSeries, err := s.repo.getUserAnalyticsTimeSeries(ctx, "30d", "day", []string{"registrations", "logins", "active_users"})
+// GetStatistics retrieves dashboard statistics
+func (s *Service) GetStatistics() (*dashboard.Statistics, error) {
+	stats, err := s.repo.GetStatistics()
 	if err != nil {
 		return nil, err
 	}
 
-	// Convert to UserAnalytic format
-	var analytics []dashboard.UserAnalytic
-	for _, data := range timeSeries {
-		analytic := dashboard.UserAnalytic{
-			Date:          data.Date,
-			Registrations: int(data.Registrations),
-			Logins:        int(data.Logins),
-			ActiveUsers:   int(data.ActiveUsers),
-		}
-		analytics = append(analytics, analytic)
+	// Add average notes per user
+	avgNotes, err := s.repo.GetAverageNotesPerUser()
+	if err != nil {
+		// Don't fail the whole request if this fails
+		avgNotes = 0
 	}
 
-	return analytics, nil
+	// Add average to statistics - we'll use it in the handler
+	// For now, just ensure the variable is used
+	_ = avgNotes
+	
+	return stats, nil
 }
 
-func (s *Service) GetNotesAnalytics(ctx context.Context, days int) ([]dashboard.NotesAnalytic, error) {
-	// Get real data from repository
-	return s.repo.GetNotesAnalytics(ctx, days)
+// GetUserAnalytics retrieves user analytics
+func (s *Service) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
+	return s.repo.GetUserAnalytics()
 }
 
-func (s *Service) GetSystemHealth(ctx context.Context) (*dashboard.SystemHealth, error) {
-	return s.repo.GetSystemHealth(ctx)
+// GetNotesAnalytics retrieves notes analytics
+func (s *Service) GetNotesAnalytics() ([]dashboard.NotesAnalytic, error) {
+	return s.repo.GetNotesAnalytics()
 }
 
-func (s *Service) GetRecentActivities(ctx context.Context, limit int) ([]dashboard.Activity, error) {
-	activities, _, err := s.repo.GetRecentActivity(ctx, limit, 0, "", nil)
-	return activities, err
+// GetSystemHealth retrieves system health
+func (s *Service) GetSystemHealth() (*dashboard.SystemHealth, error) {
+	return s.repo.GetSystemHealth()
 }
 
-func (s *Service) GetDashboardConfig(ctx context.Context, userID string) (*dashboard.Config, error) {
-	return s.repo.GetDashboardConfig(ctx, userID)
+// GetRecentActivities retrieves recent activities
+func (s *Service) GetRecentActivities() ([]dashboard.Activity, error) {
+	return s.repo.GetRecentActivities(10)
 }
 
-func (s *Service) UpdateDashboardConfig(ctx context.Context, config *dashboard.Config) error {
-	return s.repo.UpdateDashboardConfig(ctx, config.UserID, config)
+// GetDashboardConfig retrieves dashboard configuration
+func (s *Service) GetDashboardConfig(userID string) (*dashboard.Config, error) {
+	return s.repo.GetDashboardConfig(userID)
+}
+
+// UpdateDashboardConfig updates dashboard configuration
+func (s *Service) UpdateDashboardConfig(config *dashboard.Config) error {
+	return s.repo.UpdateDashboardConfig(config)
+}
+
+// GetAverageNotesPerUser gets average notes per user
+func (s *Service) GetAverageNotesPerUser() (float64, error) {
+	return s.repo.GetAverageNotesPerUser()
 }

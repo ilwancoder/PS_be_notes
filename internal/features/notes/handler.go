@@ -86,3 +86,16 @@ func (h *Handler) Delete(c fiber.Ctx) error {
 	}
 	return response.JSON(c, fiber.StatusOK, true, "Note deleted", nil)
 }
+
+// ListNotesByUser - Admin only endpoint to list notes by specific user
+func (h *Handler) ListNotesByUser(c fiber.Ctx) error {
+	userId := c.Params("userId")
+	if userId == "" {
+		return response.JSON(c, fiber.StatusBadRequest, false, "userId is required", nil)
+	}
+	notes, err := h.service.ListNotesByUser(userId)
+	if err != nil {
+		return response.JSON(c, fiber.StatusInternalServerError, false, err.Error(), nil)
+	}
+	return response.JSON(c, fiber.StatusOK, true, "", notes)
+}
