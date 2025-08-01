@@ -3,9 +3,11 @@ package user
 import (
 	"context"
 	"database/sql"
+	"time"
+
+	"simple-notes/internal/domain/auth"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"simple-notes/internal/domain/auth"
 )
 
 type Repository struct {
@@ -19,12 +21,12 @@ func NewRepository(p *pgxpool.Pool) *Repository {
 // Create - Create new user (admin operation)
 func (r *Repository) Create(user *auth.User) error {
 	query := `
-		INSERT INTO users (email, password_hash, role) 
-		VALUES ($1, $2, $3) 
-		RETURNING id, created_at
+		INSERT INTO users (email, password_hash, role, status) 
+		VALUES ($1, $2, $3, 'active') 
+		RETURNING id, created_at, updated_at, status
 	`
 	return r.pool.QueryRow(context.Background(), query, user.Email, user.PasswordHash, user.Role).
-		Scan(&user.ID, &user.CreatedAt)
+		Scan(&user.ID, &user.CreatedAt, &user.UpdatedAt, &user.Status)
 }
 
 // GetByEmail - Get user by email
@@ -81,10 +83,7 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 			u.updated_at,
 			COALESCE(n.notes_count, 0) as notes_count,
 			la.last_login,
-			CASE 
-				WHEN la.last_login > NOW() - INTERVAL '30 days' THEN 'active'
-				ELSE 'inactive'
-			END as status
+			u.status
 		FROM users u
 		LEFT JOIN (
 			SELECT user_id, COUNT(*) as notes_count 
@@ -101,7 +100,7 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 		ORDER BY u.created_at DESC 
 		LIMIT $1 OFFSET $2
 	`
-	
+
 	rows, err := r.pool.Query(context.Background(), query, limit, offset)
 	if err != nil {
 		return nil, err
@@ -112,7 +111,7 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 	for rows.Next() {
 		var user UserWithStats
 		var lastLogin sql.NullTime
-		
+
 		if err := rows.Scan(
 			&user.ID,
 			&user.Email,
@@ -125,11 +124,11 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 		); err != nil {
 			return nil, err
 		}
-		
+
 		if lastLogin.Valid {
 			user.LastLogin = &lastLogin.Time
 		}
-		
+
 		users = append(users, user)
 	}
 	return users, nil
@@ -151,16 +150,17 @@ func (r *Repository) Update(user *auth.User) error {
 		WHERE id = $1
 		RETURNING updated_at
 	`
-	return r.pool.QueryRow(context.Background(), query, 
+	return r.pool.QueryRow(context.Background(), query,
 		user.ID, user.Email, user.PasswordHash, user.Role).
 		Scan(&user.UpdatedAt)
 }
 
 // UpdateRole - Update user role only
-func (r *Repository) UpdateRole(userID, role string) error {
-	query := `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1`
-	_, err := r.pool.Exec(context.Background(), query, userID, role)
-	return err
+func (r *Repository) UpdateRole(userID, role string) (time.Time, error) {
+	query := `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1 RETURNING updated_at`
+	var updatedAt time.Time
+	err := r.pool.QueryRow(context.Background(), query, userID, role).Scan(&updatedAt)
+	return updatedAt, err
 }
 
 // Delete - Delete user
@@ -168,4 +168,56 @@ func (r *Repository) Delete(userID string) error {
 	query := `DELETE FROM users WHERE id = $1`
 	_, err := r.pool.Exec(context.Background(), query, userID)
 	return err
+}
+
+// GetByIDWithStats - Get user with statistics by ID
+func (r *Repository) GetByIDWithStats(id string) (*UserWithStats, error) {
+	query := `
+		SELECT 
+			u.id,
+			u.email,
+			u.role,
+			u.created_at,
+			u.updated_at,
+			COALESCE(n.notes_count, 0) as notes_count,
+			la.last_login,
+			u.status
+		FROM users u
+		LEFT JOIN (
+			SELECT user_id, COUNT(*) as notes_count 
+			FROM notes 
+			GROUP BY user_id
+		) n ON u.id = n.user_id
+		LEFT JOIN (
+			SELECT 
+				user_id, 
+				MAX(timestamp) as last_login
+			FROM login_activities 
+			GROUP BY user_id
+		) la ON u.id = la.user_id
+		WHERE u.id = $1
+	`
+
+	var user UserWithStats
+	var lastLogin sql.NullTime
+
+	err := r.pool.QueryRow(context.Background(), query, id).Scan(
+		&user.ID,
+		&user.Email,
+		&user.Role,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+		&user.NotesCount,
+		&lastLogin,
+		&user.Status,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if lastLogin.Valid {
+		user.LastLogin = &lastLogin.Time
+	}
+
+	return &user, nil
 }

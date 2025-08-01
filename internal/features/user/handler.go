@@ -1,6 +1,8 @@
 package user
 
 import (
+	"errors"
+	"simple-notes/internal/shared/errs"
 	"simple-notes/internal/shared/response"
 	"strconv"
 
@@ -29,6 +31,9 @@ func (h *Handler) CreateUser(c fiber.Ctx) error {
 	if req.Email == "" || req.Password == "" {
 		return response.JSON(c, fiber.StatusBadRequest, false, "Email and password are required", nil)
 	}
+	if len(req.Password) < 8 {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Password must be at least 8 characters", nil)
+	}
 
 	// Default role if not specified
 	if req.Role == "" {
@@ -37,6 +42,9 @@ func (h *Handler) CreateUser(c fiber.Ctx) error {
 
 	user, err := h.service.CreateUser(req.Email, req.Password, req.Role)
 	if err != nil {
+		if errors.Is(err, errs.ErrUserExists) {
+			return response.JSON(c, fiber.StatusConflict, false, "Email already exists", nil)
+		}
 		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
 
@@ -48,7 +56,7 @@ func (h *Handler) ListUsers(c fiber.Ctx) error {
 	// Parse query parameters for pagination
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "10"))
-	
+
 	if page < 1 {
 		page = 1
 	}
@@ -78,7 +86,7 @@ func (h *Handler) ListUsersWithStats(c fiber.Ctx) error {
 	// Parse query parameters for pagination
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "10"))
-	
+
 	if page < 1 {
 		page = 1
 	}
@@ -103,7 +111,7 @@ func (h *Handler) GetUser(c fiber.Ctx) error {
 
 	user, err := h.service.GetUser(userID)
 	if err != nil {
-		return response.JSON(c, fiber.StatusNotFound, false, err.Error(), nil)
+		return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
 	}
 
 	return response.JSON(c, fiber.StatusOK, true, "User retrieved successfully", user)
@@ -125,8 +133,15 @@ func (h *Handler) UpdateUser(c fiber.Ctx) error {
 		return response.JSON(c, fiber.StatusBadRequest, false, "Invalid request body", nil)
 	}
 
+	if req.Password != nil && len(*req.Password) < 8 {
+		return response.JSON(c, fiber.StatusBadRequest, false, "Password must be at least 8 characters", nil)
+	}
+
 	user, err := h.service.UpdateUser(userID, req.Email, req.Password, req.Role)
 	if err != nil {
+		if errors.Is(err, errs.ErrUserExists) {
+			return response.JSON(c, fiber.StatusConflict, false, "Email already exists", nil)
+		}
 		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
 

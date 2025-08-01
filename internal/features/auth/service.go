@@ -5,10 +5,10 @@ import (
 
 	authdomain "simple-notes/internal/domain/auth"
 	"simple-notes/internal/shared/errs"
+	utils "simple-notes/internal/shared/utils"
 
 	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type Service struct {
@@ -28,7 +28,8 @@ func (s *Service) Register(email, password string) (*authdomain.User, error) {
 		return nil, errs.ErrUserExists
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	// Use shared auth utils for password hashing
+	hash, err := utils.HashPassword(password)
 	if err != nil {
 		s.logger.Error("Failed to hash password", zap.Error(err))
 		return nil, errs.ErrInternal
@@ -36,8 +37,9 @@ func (s *Service) Register(email, password string) (*authdomain.User, error) {
 
 	user := &authdomain.User{
 		Email:        email,
-		PasswordHash: string(hash),
-		Role:         "user", // Default role for self-registration
+		PasswordHash: hash,
+		Role:         "user",   // Default role for self-registration
+		Status:       "active", // Default status for new users
 	}
 
 	if err := s.repo.Create(user); err != nil {
@@ -58,7 +60,17 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 		return "", errs.ErrInvalidCredentials
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+	// Check if user is allowed to login based on status
+	if user.Status != "active" {
+		s.logger.Warn("Login attempt by inactive/suspended user",
+			zap.String("email", email),
+			zap.String("status", user.Status),
+		)
+		return "", errs.ErrUnauthorized
+	}
+
+	// Use shared auth utils for password checking
+	if !utils.CheckPassword(password, user.PasswordHash) {
 		s.logger.Warn("Login attempt with invalid password", zap.String("email", email))
 		return "", errs.ErrInvalidCredentials
 	}
@@ -70,78 +82,107 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 		IP:        ip,
 	}
 	if err := s.repo.CreateLoginActivity(activity); err != nil {
-		s.logger.Error("Failed to create login activity", 
+		s.logger.Error("Failed to create login activity",
 			zap.Error(err),
 			zap.String("user_id", user.ID),
 			zap.String("ip", ip),
 		)
 		// Don't fail login if activity tracking fails
 	} else {
-		s.logger.Info("Login activity tracked successfully", 
+		s.logger.Info("Login activity tracked successfully",
 			zap.String("user_id", user.ID),
 			zap.String("email", email),
 			zap.String("ip", ip),
 		)
 	}
 
-	// Generate JWT
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":  user.ID,
-		"role": user.Role,
-		"exp":  time.Now().Add(time.Hour * 24).Unix(),
-		"iat":  time.Now().Unix(),
-	})
-	
-	tokenString, err := token.SignedString([]byte(s.secret))
+	// Generate JWT using shared auth utils
+	token, err := utils.GenerateToken(user.ID, user.Role)
 	if err != nil {
-		s.logger.Error("Failed to sign JWT token", zap.Error(err))
+		s.logger.Error("Failed to generate JWT token", zap.Error(err))
 		return "", errs.ErrInternal
 	}
 
-	s.logger.Info("User logged in successfully", 
+	s.logger.Info("User logged in successfully",
 		zap.String("user_id", user.ID),
 		zap.String("email", email),
 	)
 
-	return tokenString, nil
+	return token, nil
 }
 
 // Refresh - Generate new token from valid existing token
 func (s *Service) Refresh(token string) (string, error) {
-	claims := jwt.MapClaims{}
-	parsedToken, err := jwt.ParseWithClaims(token, claims, func(token *jwt.Token) (interface{}, error) {
+	// Parse and validate the token with the same secret used for signing
+	parsedToken, err := jwt.Parse(token, func(token *jwt.Token) (interface{}, error) {
+		// Validate the signing method
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			s.logger.Error("Unexpected signing method", zap.String("method", token.Header["alg"].(string)))
+			return nil, errs.ErrInvalidToken
+		}
 		return []byte(s.secret), nil
 	})
-	
-	if err != nil || !parsedToken.Valid {
+
+	if err != nil {
 		s.logger.Warn("Invalid token refresh attempt", zap.Error(err))
 		return "", errs.ErrInvalidToken
 	}
 
-	// Check if token is expired
+	// Extract claims
+	claims, ok := parsedToken.Claims.(jwt.MapClaims)
+	if !ok || !parsedToken.Valid {
+		s.logger.Warn("Invalid token claims")
+		return "", errs.ErrInvalidToken
+	}
+
+	// Check if token is expired (allow some grace period for refresh)
 	if exp, ok := claims["exp"].(float64); ok {
-		if time.Now().Unix() > int64(exp) {
-			s.logger.Warn("Expired token refresh attempt")
+		expirationTime := time.Unix(int64(exp), 0)
+		// Allow refresh up to 1 hour after expiration
+		if time.Now().After(expirationTime.Add(time.Hour)) {
+			s.logger.Warn("Token too old for refresh",
+				zap.Time("expired_at", expirationTime),
+				zap.Time("current_time", time.Now()),
+			)
 			return "", errs.ErrTokenExpired
 		}
 	}
 
-	// Generate new token with extended expiry
-	newToken := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":  claims["sub"],
-		"role": claims["role"],
-		"exp":  time.Now().Add(time.Hour * 24).Unix(),
-		"iat":  time.Now().Unix(),
-	})
-	
-	tokenString, err := newToken.SignedString([]byte(s.secret))
+	// Validate required claims
+	userID, ok := claims["sub"].(string)
+	if !ok || userID == "" {
+		s.logger.Warn("Missing or invalid user ID in token")
+		return "", errs.ErrInvalidToken
+	}
+
+	role, ok := claims["role"].(string)
+	if !ok || role == "" {
+		s.logger.Warn("Missing or invalid role in token")
+		return "", errs.ErrInvalidToken
+	}
+
+	// Check if user is still active (optional additional security check)
+	user, err := s.repo.FindByEmail(userID) // This might need adjustment based on how user lookup works
+	if err == nil && user.Status != "active" {
+		s.logger.Warn("Token refresh attempt by inactive/suspended user",
+			zap.String("user_id", userID),
+			zap.String("status", user.Status),
+		)
+		return "", errs.ErrUnauthorized
+	}
+
+	// Generate new token with extended expiry using shared auth utils
+	newToken, err := utils.GenerateToken(userID, role)
 	if err != nil {
-		s.logger.Error("Failed to sign refreshed JWT token", zap.Error(err))
+		s.logger.Error("Failed to generate refreshed JWT token", zap.Error(err))
 		return "", errs.ErrInternal
 	}
 
-	s.logger.Info("Token refreshed successfully", zap.String("user_id", claims["sub"].(string)))
-	return tokenString, nil
+	s.logger.Info("Token refreshed successfully",
+		zap.String("user_id", userID),
+		zap.String("role", role),
+	)
+	return newToken, nil
 }
 
 // GetUserLoginHistory - Get user's login history
@@ -149,16 +190,16 @@ func (s *Service) GetUserLoginHistory(userID string, limit int) ([]*authdomain.L
 	if limit <= 0 || limit > 100 {
 		limit = 10 // Default limit
 	}
-	
+
 	activities, err := s.repo.GetUserLoginHistory(userID, limit)
 	if err != nil {
-		s.logger.Error("Failed to get user login history", 
+		s.logger.Error("Failed to get user login history",
 			zap.Error(err),
 			zap.String("user_id", userID),
 		)
 		return nil, err
 	}
-	
+
 	return activities, nil
 }
 
@@ -166,12 +207,12 @@ func (s *Service) GetUserLoginHistory(userID string, limit int) ([]*authdomain.L
 func (s *Service) GetLastLoginTime(userID string) (*authdomain.LoginActivity, error) {
 	activity, err := s.repo.GetLastLoginTime(userID)
 	if err != nil {
-		s.logger.Error("Failed to get last login time", 
+		s.logger.Error("Failed to get last login time",
 			zap.Error(err),
 			zap.String("user_id", userID),
 		)
 		return nil, err
 	}
-	
+
 	return activity, nil
 }

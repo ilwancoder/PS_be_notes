@@ -1,7 +1,6 @@
 package user
 
 import (
-	"math"
 	"simple-notes/internal/domain/auth"
 	"simple-notes/internal/shared/errs"
 
@@ -52,7 +51,7 @@ func (s *Service) CreateUser(email, password, role string) (*auth.User, error) {
 // ListUsers - Admin lists all users with pagination
 func (s *Service) ListUsers(page, limit int) ([]*auth.User, int, error) {
 	offset := (page - 1) * limit
-	
+
 	users, err := s.repo.ListAll(limit, offset)
 	if err != nil {
 		s.logger.Error("Failed to list users", zap.Error(err))
@@ -71,7 +70,7 @@ func (s *Service) ListUsers(page, limit int) ([]*auth.User, int, error) {
 // ListUsersWithStats - Admin lists all users with statistics
 func (s *Service) ListUsersWithStats(page, limit int) (*UserListResponse, error) {
 	offset := (page - 1) * limit
-	
+
 	users, err := s.repo.ListAllWithStats(limit, offset)
 	if err != nil {
 		s.logger.Error("Failed to list users with stats", zap.Error(err))
@@ -84,15 +83,12 @@ func (s *Service) ListUsersWithStats(page, limit int) (*UserListResponse, error)
 		return nil, errs.ErrInternal
 	}
 
-	totalPages := int(math.Ceil(float64(total) / float64(limit)))
-
 	response := &UserListResponse{
 		Users: users,
 		Pagination: PaginationInfo{
-			Page:       page,
-			Limit:      limit,
-			Total:      total,
-			TotalPages: totalPages,
+			Page:  page,
+			Limit: limit,
+			Total: total,
 		},
 	}
 
@@ -100,14 +96,11 @@ func (s *Service) ListUsersWithStats(page, limit int) (*UserListResponse, error)
 }
 
 // GetUser - Admin gets user by ID
-func (s *Service) GetUser(userID string) (*auth.User, error) {
-	user, err := s.repo.GetByID(userID)
+func (s *Service) GetUser(userID string) (*UserWithStats, error) {
+	user, err := s.repo.GetByIDWithStats(userID)
 	if err != nil {
 		return nil, errs.ErrNotFound
 	}
-
-	// Remove password from response
-	user.PasswordHash = ""
 	return user, nil
 }
 
@@ -174,10 +167,13 @@ func (s *Service) ChangeUserRole(userID, role string) (*auth.User, error) {
 	}
 
 	user.Role = role
-	if err := s.repo.UpdateRole(userID, role); err != nil {
+	updatedAt, err := s.repo.UpdateRole(userID, role)
+	if err != nil {
 		s.logger.Error("Failed to update user role", zap.Error(err))
 		return nil, errs.ErrInternal
 	}
+
+	user.UpdatedAt = updatedAt
 
 	// Remove password from response
 	user.PasswordHash = ""

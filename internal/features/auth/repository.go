@@ -3,9 +3,10 @@ package auth
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"simple-notes/internal/domain/auth"
 	"simple-notes/internal/shared/errs"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Repository struct {
@@ -30,9 +31,9 @@ func (r *Repository) Create(u *auth.User) error {
 // FindByEmail - Find user by email for authentication
 func (r *Repository) FindByEmail(email string) (*auth.User, error) {
 	user := &auth.User{}
-	query := `SELECT id, email, password_hash, role, created_at FROM users WHERE email = $1`
+	query := `SELECT id, email, password_hash, role, status, created_at FROM users WHERE email = $1`
 	err := r.pool.QueryRow(context.Background(), query, email).
-		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.CreatedAt)
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Status, &user.CreatedAt)
 	if err != nil {
 		return nil, errs.ErrNotFound
 	}
@@ -46,7 +47,7 @@ func (r *Repository) CreateLoginActivity(activity *auth.LoginActivity) error {
 		VALUES ($1, $2, $3)
 		RETURNING id, timestamp
 	`
-	return r.pool.QueryRow(context.Background(), query, 
+	return r.pool.QueryRow(context.Background(), query,
 		activity.UserID, activity.UserAgent, activity.IP).
 		Scan(&activity.ID, &activity.Timestamp)
 }
@@ -60,7 +61,7 @@ func (r *Repository) GetUserLoginHistory(userID string, limit int) ([]*auth.Logi
 		ORDER BY timestamp DESC 
 		LIMIT $2
 	`
-	
+
 	rows, err := r.pool.Query(context.Background(), query, userID, limit)
 	if err != nil {
 		return nil, err
@@ -96,12 +97,12 @@ func (r *Repository) GetLastLoginTime(userID string) (*auth.LoginActivity, error
 		ORDER BY timestamp DESC 
 		LIMIT 1
 	`
-	
+
 	err := r.pool.QueryRow(context.Background(), query, userID).
 		Scan(&activity.ID, &activity.UserID, &activity.UserAgent, &activity.IP, &activity.Timestamp)
 	if err != nil {
 		return nil, errs.ErrNotFound
 	}
-	
+
 	return activity, nil
 }
