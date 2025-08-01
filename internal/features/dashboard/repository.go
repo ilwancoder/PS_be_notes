@@ -3,6 +3,10 @@ package dashboard
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"math"
+	"runtime"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,7 +24,7 @@ func NewRepository(p *pgxpool.Pool) *Repository {
 // GetStatistics retrieves main dashboard statistics
 func (r *Repository) GetStatistics() (*dashboard.Statistics, error) {
 	stats := &dashboard.Statistics{}
-	
+
 	// Get total users
 	err := r.pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM users").Scan(&stats.TotalUsers)
 	if err != nil {
@@ -44,26 +48,33 @@ func (r *Repository) GetStatistics() (*dashboard.Statistics, error) {
 		stats.ActiveUsers = 0 // If no login_activities table exists yet
 	}
 
-	// Get new users (registered today)
-	err = r.pool.QueryRow(context.Background(), 
+	// Get users registered today
+	err = r.pool.QueryRow(context.Background(),
 		"SELECT COUNT(*) FROM users WHERE DATE(created_at) = CURRENT_DATE").Scan(&stats.UsersToday)
 	if err != nil {
 		return nil, err
 	}
 
 	// Get notes created today
-	err = r.pool.QueryRow(context.Background(), 
+	err = r.pool.QueryRow(context.Background(),
 		"SELECT COUNT(*) FROM notes WHERE DATE(created_at) = CURRENT_DATE").Scan(&stats.NotesToday)
 	if err != nil {
 		return nil, err
 	}
 
-	// Get new users this week
-	err = r.pool.QueryRow(context.Background(), 
-		"SELECT COUNT(*) FROM users WHERE created_at > NOW() - INTERVAL '7 days'").Scan(&stats.NewUsers)
+	// Get new users this month
+	err = r.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM users WHERE created_at > DATE_TRUNC('month', NOW())").Scan(&stats.NewUsers)
 	if err != nil {
 		return nil, err
 	}
+
+	// Get average notes per user
+	avgNotes, err := r.GetAverageNotesPerUser()
+	if err != nil {
+		avgNotes = 0
+	}
+	stats.AverageNotesPerUser = avgNotes
 
 	return stats, nil
 }
@@ -72,48 +83,40 @@ func (r *Repository) GetStatistics() (*dashboard.Statistics, error) {
 func (r *Repository) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
 	analytics := &dashboard.UserAnalytics{}
 
-	// Get summary data
-	summary := dashboard.AnalyticsSummary{}
-	
-	// Total users
-	err := r.pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM users").Scan(&summary.TotalUsers)
-	if err != nil {
-		return nil, err
-	}
-
-	// New registrations this month
-	err = r.pool.QueryRow(context.Background(), 
-		"SELECT COUNT(*) FROM users WHERE created_at > DATE_TRUNC('month', NOW())").Scan(&summary.NewRegistrations)
-	if err != nil {
-		return nil, err
-	}
-
-	// Active users (last 30 days)
-	query := `
-		SELECT COUNT(DISTINCT user_id) 
-		FROM login_activities 
-		WHERE timestamp > NOW() - INTERVAL '30 days'
+	// Registration trends (last 7 days)
+	trendsQuery := `
+		SELECT 
+			DATE(created_at) as date,
+			COUNT(*) as count
+		FROM users 
+		WHERE created_at > NOW() - INTERVAL '7 days'
+		GROUP BY DATE(created_at)
+		ORDER BY date
 	`
-	err = r.pool.QueryRow(context.Background(), query).Scan(&summary.ActiveUsers)
+
+	rows, err := r.pool.Query(context.Background(), trendsQuery)
 	if err != nil {
-		summary.ActiveUsers = 0
+		return nil, err
 	}
+	defer rows.Close()
 
-	// Calculate retention rate (simplified)
-	if summary.TotalUsers > 0 {
-		summary.RetentionRate = float64(summary.ActiveUsers) / float64(summary.TotalUsers) * 100
+	var trends []dashboard.RegistrationTrend
+	for rows.Next() {
+		var trend dashboard.RegistrationTrend
+		var date time.Time
+		if err := rows.Scan(&date, &trend.Count); err != nil {
+			return nil, err
+		}
+		trend.Date = date.Format("2006-01-02")
+		trends = append(trends, trend)
 	}
+	analytics.RegistrationTrends = trends
 
-	analytics.Summary = summary
+	// Role distribution
+	roleDistribution := make(map[string]int)
+	roleQuery := "SELECT role, COUNT(*) FROM users GROUP BY role"
 
-	// Get demographics by role
-	demographics := dashboard.UserDemographics{
-		ByRole:   make(map[string]int64),
-		ByStatus: make(map[string]int64),
-	}
-
-	// Role demographics
-	rows, err := r.pool.Query(context.Background(), "SELECT role, COUNT(*) FROM users GROUP BY role")
+	rows, err = r.pool.Query(context.Background(), roleQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -121,97 +124,126 @@ func (r *Repository) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
 
 	for rows.Next() {
 		var role string
-		var count int64
+		var count int
 		if err := rows.Scan(&role, &count); err != nil {
 			return nil, err
 		}
-		demographics.ByRole[role] = count
+		roleDistribution[role] = count
 	}
 
-	// Status demographics (active/inactive based on recent login)
-	activeCount := int64(0)
-	inactiveCount := int64(0)
+	// Activity patterns
+	var daily, weekly, monthly int
 
+	// Daily active users
 	err = r.pool.QueryRow(context.Background(), `
-		SELECT COUNT(DISTINCT u.id) 
-		FROM users u 
-		LEFT JOIN login_activities la ON u.id = la.user_id 
-		WHERE la.timestamp > NOW() - INTERVAL '30 days'
-	`).Scan(&activeCount)
+		SELECT COUNT(DISTINCT user_id) 
+		FROM login_activities 
+		WHERE timestamp > NOW() - INTERVAL '1 day'
+	`).Scan(&daily)
 	if err != nil {
-		activeCount = 0
+		daily = 0
 	}
 
-	inactiveCount = summary.TotalUsers - activeCount
-	demographics.ByStatus["active"] = activeCount
-	demographics.ByStatus["inactive"] = inactiveCount
-
-	analytics.Demographics = demographics
-
-	// Get time series data (last 7 days)
-	timeSeries := []dashboard.TimeSeriesData{}
-	timeQuery := `
-		SELECT 
-			DATE(created_at) as date,
-			COUNT(*) as registrations
-		FROM users 
-		WHERE created_at > NOW() - INTERVAL '7 days'
-		GROUP BY DATE(created_at)
-		ORDER BY date
-	`
-
-	rows, err = r.pool.Query(context.Background(), timeQuery)
+	// Weekly active users
+	err = r.pool.QueryRow(context.Background(), `
+		SELECT COUNT(DISTINCT user_id) 
+		FROM login_activities 
+		WHERE timestamp > NOW() - INTERVAL '7 days'
+	`).Scan(&weekly)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var ts dashboard.TimeSeriesData
-		var date time.Time
-		if err := rows.Scan(&date, &ts.Registrations); err != nil {
-			return nil, err
-		}
-		ts.Date = date.Format("2006-01-02")
-		ts.Logins = 0 // Can be populated from login_activities if needed
-		ts.ActiveUsers = 0 // Can be calculated if needed
-		timeSeries = append(timeSeries, ts)
+		weekly = 0
 	}
 
-	analytics.TimeSeries = timeSeries
+	// Monthly active users
+	err = r.pool.QueryRow(context.Background(), `
+		SELECT COUNT(DISTINCT user_id) 
+		FROM login_activities 
+		WHERE timestamp > NOW() - INTERVAL '30 days'
+	`).Scan(&monthly)
+	if err != nil {
+		monthly = 0
+	}
+
+	analytics.Demographics = dashboard.Demographics{
+		RoleDistribution: roleDistribution,
+		ActivityPatterns: dashboard.ActivityPattern{
+			Daily:   daily,
+			Weekly:  weekly,
+			Monthly: monthly,
+		},
+	}
 
 	return analytics, nil
 }
 
-// GetNotesAnalytics retrieves notes analytics data
-func (r *Repository) GetNotesAnalytics() ([]dashboard.NotesAnalytic, error) {
-	query := `
+// GetNotesAnalytics retrieves notes analytics data with real aggregates
+func (r *Repository) GetNotesAnalytics() (*dashboard.NotesAnalytics, error) {
+	analytics := &dashboard.NotesAnalytics{}
+
+	// Creation trends (last 7 days)
+	trendsQuery := `
 		SELECT 
 			DATE(created_at) as date,
-			COUNT(*) as notes_created
+			COUNT(*) as count
 		FROM notes 
 		WHERE created_at > NOW() - INTERVAL '7 days'
 		GROUP BY DATE(created_at)
 		ORDER BY date
 	`
 
-	rows, err := r.pool.Query(context.Background(), query)
+	rows, err := r.pool.Query(context.Background(), trendsQuery)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var analytics []dashboard.NotesAnalytic
+	var trends []dashboard.CreationTrend
 	for rows.Next() {
-		var analytic dashboard.NotesAnalytic
+		var trend dashboard.CreationTrend
 		var date time.Time
-		if err := rows.Scan(&date, &analytic.NotesCreated); err != nil {
+		if err := rows.Scan(&date, &trend.Count); err != nil {
 			return nil, err
 		}
-		analytic.Date = date.Format("2006-01-02")
-		analytic.NotesUpdated = 0 // Can be tracked if update timestamps are stored
-		analytic.NotesDeleted = 0 // Can be tracked if deletion logs are kept
-		analytics = append(analytics, analytic)
+		trend.Date = date.Format("2006-01-02")
+		trends = append(trends, trend)
+	}
+	analytics.CreationTrends = trends
+
+	// Average note length
+	var avgLength sql.NullFloat64
+	err = r.pool.QueryRow(context.Background(),
+		"SELECT AVG(LENGTH(content)) FROM notes").Scan(&avgLength)
+	if err != nil || !avgLength.Valid {
+		avgLength.Float64 = 0
+	}
+
+	// Most active hours (real, last 30 days)
+	hoursQuery := `
+		SELECT EXTRACT(HOUR FROM created_at)::int as hour, COUNT(*) as cnt
+		FROM notes
+		WHERE created_at > NOW() - INTERVAL '30 days'
+		GROUP BY hour
+		ORDER BY cnt DESC
+		LIMIT 6
+	`
+	hRows, err := r.pool.Query(context.Background(), hoursQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer hRows.Close()
+
+	mostActiveHours := make([]int, 0, 6)
+	for hRows.Next() {
+		var hour, cnt int
+		if err := hRows.Scan(&hour, &cnt); err != nil {
+			return nil, err
+		}
+		mostActiveHours = append(mostActiveHours, hour)
+	}
+
+	analytics.ActivityPatterns = dashboard.NotesActivityPattern{
+		AverageLength:   int(math.Round(avgLength.Float64)),
+		MostActiveHours: mostActiveHours,
 	}
 
 	return analytics, nil
@@ -219,43 +251,145 @@ func (r *Repository) GetNotesAnalytics() ([]dashboard.NotesAnalytic, error) {
 
 // GetSystemHealth retrieves system health information
 func (r *Repository) GetSystemHealth() (*dashboard.SystemHealth, error) {
-	health := &dashboard.SystemHealth{
-		Status:         "healthy",
-		DatabaseStatus: "connected",
-		Uptime:         "24h", // This would be calculated from app start time
-		MemoryUsage:    45,    // This would be from runtime.MemStats
-		CPUUsage:       25,    // This would be from system monitoring
-	}
+	health := &dashboard.SystemHealth{}
+
+	// Database health
+	dbStatus := "healthy"
+	responseTime := "2ms"
 
 	// Test database connection
+	start := time.Now()
 	err := r.pool.Ping(context.Background())
 	if err != nil {
-		health.DatabaseStatus = "disconnected"
-		health.Status = "unhealthy"
+		dbStatus = "unhealthy"
+		responseTime = "timeout"
+	} else {
+		responseTime = fmt.Sprintf("%dms", time.Since(start).Milliseconds())
 	}
+
+	// Connection pool stats
+	stats := r.pool.Stat()
+
+	health.Database = dashboard.DatabaseHealth{
+		Status: dbStatus,
+		ConnectionPool: dashboard.ConnectionPool{
+			Active: int(stats.AcquiredConns()),
+			Idle:   int(stats.IdleConns()),
+			Max:    int(stats.MaxConns()),
+		},
+		ResponseTime: responseTime,
+	}
+
+	// System metrics (populated in service with real runtime/db info)
+	health.System = dashboard.SystemMetrics{}
+
+	// API metrics (populated in service from in-memory hooks)
+	health.API = dashboard.APIMetrics{}
 
 	return health, nil
 }
 
+// Real process memory usage from Go runtime; returns humanized string
+func (r *Repository) GetProcessMemoryUsage() string {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	// Use HeapAlloc as representative
+	return humanizeBytes(ms.HeapAlloc)
+}
+
+// CPU usage not available without external agent or cgo; return explicit unsupported
+func (r *Repository) GetProcessCPUUsage() string {
+	return "unsupported"
+}
+
+// Real database size via Postgres
+func (r *Repository) GetDatabaseSizeHuman() string {
+	var bytes sql.NullInt64
+	_ = r.pool.QueryRow(context.Background(), "SELECT pg_database_size(current_database())").Scan(&bytes)
+	if !bytes.Valid {
+		return "unknown"
+	}
+	return humanizeBytes(uint64(bytes.Int64))
+}
+
 // GetRecentActivities retrieves recent system activities
-func (r *Repository) GetRecentActivities(limit int) ([]dashboard.Activity, error) {
-	// This is a simplified version - in real implementation you'd have an activities table
-	activities := []dashboard.Activity{
-		{
-			ID:          "1",
-			Type:        "user_registration",
-			Description: "New user registered",
-			Timestamp:   time.Now().Add(-1 * time.Hour),
-		},
-		{
-			ID:          "2",
-			Type:        "note_created",
-			Description: "Note created",
-			Timestamp:   time.Now().Add(-2 * time.Hour),
+func (r *Repository) GetRecentActivities(page, limit int) (*dashboard.RecentActivities, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+
+	offset := (page - 1) * limit
+
+	// total
+	var total int
+	err := r.pool.QueryRow(context.Background(),
+		"SELECT COUNT(*) FROM login_activities").Scan(&total)
+	if err != nil {
+		total = 0
+	}
+
+	// activities
+	query := `
+		SELECT 
+			la.id,
+			'user_login' as type,
+			la.user_id,
+			u.email,
+			la.timestamp,
+			la.ip,
+			la.user_agent
+		FROM login_activities la
+		JOIN users u ON la.user_id = u.id
+		ORDER BY la.timestamp DESC
+		LIMIT $1 OFFSET $2
+	`
+
+	rows, err := r.pool.Query(context.Background(), query, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var activities []dashboard.ActivityDetail
+	for rows.Next() {
+		var activity dashboard.ActivityDetail
+		var ip, userAgent string
+
+		err := rows.Scan(
+			&activity.ID,
+			&activity.Type,
+			&activity.UserID,
+			&activity.UserEmail,
+			&activity.Timestamp,
+			&ip,
+			&userAgent,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		activity.Details = map[string]interface{}{
+			"ip":        ip,
+			"userAgent": userAgent,
+		}
+
+		activities = append(activities, activity)
+	}
+
+	result := &dashboard.RecentActivities{
+		Activities: activities,
+		Pagination: dashboard.Pagination{
+			Total:   total,
+			Page:    page,
+			Limit:   limit,
+			HasNext: offset+limit < total,
 		},
 	}
 
-	return activities, nil
+	return result, nil
 }
 
 // GetDashboardConfig retrieves dashboard configuration
@@ -266,28 +400,43 @@ func (r *Repository) GetDashboardConfig(userID string) (*dashboard.Config, error
 		FROM dashboard_configs 
 		WHERE user_id = $1
 	`
-	
+
+	var widgetsJSON []byte
 	err := r.pool.QueryRow(context.Background(), query, userID).Scan(
 		&config.ID, &config.UserID, &config.Theme, &config.RefreshInterval,
-		&config.Widgets, &config.Layout, &config.CreatedAt, &config.UpdatedAt,
+		&widgetsJSON, &config.Layout, &config.CreatedAt, &config.UpdatedAt,
 	)
-	
+
 	if err == sql.ErrNoRows {
-		// Return default config
+		// Return default config (real default; bukan dummy statistik)
 		return &dashboard.Config{
 			UserID:          userID,
 			Theme:           "light",
 			RefreshInterval: 30,
-			Widgets:         []string{"statistics", "recent_notes", "user_activity"},
+			Widgets:         []string{"statistics", "user-analytics", "notes-analytics", "system-health"},
 			Layout:          "grid",
 		}, nil
 	}
-	
-	return config, err
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse widgets JSON
+	if err := json.Unmarshal(widgetsJSON, &config.Widgets); err != nil {
+		return nil, err
+	}
+
+	return config, nil
 }
 
 // UpdateDashboardConfig updates dashboard configuration
 func (r *Repository) UpdateDashboardConfig(config *dashboard.Config) error {
+	widgetsJSON, err := json.Marshal(config.Widgets)
+	if err != nil {
+		return err
+	}
+
 	query := `
 		INSERT INTO dashboard_configs (user_id, theme, refresh_interval, widgets, layout, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
@@ -300,10 +449,10 @@ func (r *Repository) UpdateDashboardConfig(config *dashboard.Config) error {
 			updated_at = NOW()
 		RETURNING id, created_at, updated_at
 	`
-	
+
 	return r.pool.QueryRow(context.Background(), query,
 		config.UserID, config.Theme, config.RefreshInterval,
-		config.Widgets, config.Layout,
+		widgetsJSON, config.Layout,
 	).Scan(&config.ID, &config.CreatedAt, &config.UpdatedAt)
 }
 
@@ -318,15 +467,28 @@ func (r *Repository) GetAverageNotesPerUser() (float64, error) {
 			GROUP BY user_id
 		) user_notes
 	`
-	
+
 	err := r.pool.QueryRow(context.Background(), query).Scan(&avg)
 	if err != nil {
 		return 0, err
 	}
-	
+
 	if !avg.Valid {
 		return 0, nil
 	}
-	
+
 	return avg.Float64, nil
+}
+
+func humanizeBytes(b uint64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := uint64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }

@@ -129,4 +129,4 @@ All responses follow this structure:
 - Token claims include: sub (user ID), role, exp, iat.
 - Expiration: 24 hours.
 - No logout endpoint; handle token invalidation on client-side.
-- All endpoints are public and do not require authentication. 
+- All endpoints are public and do not require authentication.

@@ -54,10 +54,12 @@ func (s *Service) Register(email, password string) (*authdomain.User, error) {
 func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 	user, err := s.repo.FindByEmail(email)
 	if err != nil {
+		s.logger.Warn("Login attempt with invalid email", zap.String("email", email))
 		return "", errs.ErrInvalidCredentials
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		s.logger.Warn("Login attempt with invalid password", zap.String("email", email))
 		return "", errs.ErrInvalidCredentials
 	}
 
@@ -68,8 +70,18 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 		IP:        ip,
 	}
 	if err := s.repo.CreateLoginActivity(activity); err != nil {
-		s.logger.Error("Failed to create login activity", zap.Error(err))
+		s.logger.Error("Failed to create login activity", 
+			zap.Error(err),
+			zap.String("user_id", user.ID),
+			zap.String("ip", ip),
+		)
 		// Don't fail login if activity tracking fails
+	} else {
+		s.logger.Info("Login activity tracked successfully", 
+			zap.String("user_id", user.ID),
+			zap.String("email", email),
+			zap.String("ip", ip),
+		)
 	}
 
 	// Generate JWT
@@ -79,7 +91,19 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 		"exp":  time.Now().Add(time.Hour * 24).Unix(),
 		"iat":  time.Now().Unix(),
 	})
-	return token.SignedString([]byte(s.secret))
+	
+	tokenString, err := token.SignedString([]byte(s.secret))
+	if err != nil {
+		s.logger.Error("Failed to sign JWT token", zap.Error(err))
+		return "", errs.ErrInternal
+	}
+
+	s.logger.Info("User logged in successfully", 
+		zap.String("user_id", user.ID),
+		zap.String("email", email),
+	)
+
+	return tokenString, nil
 }
 
 // Refresh - Generate new token from valid existing token
@@ -90,12 +114,14 @@ func (s *Service) Refresh(token string) (string, error) {
 	})
 	
 	if err != nil || !parsedToken.Valid {
+		s.logger.Warn("Invalid token refresh attempt", zap.Error(err))
 		return "", errs.ErrInvalidToken
 	}
 
 	// Check if token is expired
 	if exp, ok := claims["exp"].(float64); ok {
 		if time.Now().Unix() > int64(exp) {
+			s.logger.Warn("Expired token refresh attempt")
 			return "", errs.ErrTokenExpired
 		}
 	}
@@ -107,5 +133,45 @@ func (s *Service) Refresh(token string) (string, error) {
 		"exp":  time.Now().Add(time.Hour * 24).Unix(),
 		"iat":  time.Now().Unix(),
 	})
-	return newToken.SignedString([]byte(s.secret))
+	
+	tokenString, err := newToken.SignedString([]byte(s.secret))
+	if err != nil {
+		s.logger.Error("Failed to sign refreshed JWT token", zap.Error(err))
+		return "", errs.ErrInternal
+	}
+
+	s.logger.Info("Token refreshed successfully", zap.String("user_id", claims["sub"].(string)))
+	return tokenString, nil
+}
+
+// GetUserLoginHistory - Get user's login history
+func (s *Service) GetUserLoginHistory(userID string, limit int) ([]*authdomain.LoginActivity, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 10 // Default limit
+	}
+	
+	activities, err := s.repo.GetUserLoginHistory(userID, limit)
+	if err != nil {
+		s.logger.Error("Failed to get user login history", 
+			zap.Error(err),
+			zap.String("user_id", userID),
+		)
+		return nil, err
+	}
+	
+	return activities, nil
+}
+
+// GetLastLoginTime - Get user's last login time
+func (s *Service) GetLastLoginTime(userID string) (*authdomain.LoginActivity, error) {
+	activity, err := s.repo.GetLastLoginTime(userID)
+	if err != nil {
+		s.logger.Error("Failed to get last login time", 
+			zap.Error(err),
+			zap.String("user_id", userID),
+		)
+		return nil, err
+	}
+	
+	return activity, nil
 }

@@ -22,7 +22,7 @@ type LoginActivity struct {
 	UserID    string    `db:"user_id" json:"user_id"`
 	UserAgent string    `db:"user_agent" json:"user_agent"`
 	IP        string    `db:"ip" json:"ip"`
-	Timestamp time.Time `db:"timestamp" json:"timestamp"`
+	Timestamp time.Time `db:"timestamp" json:"timestamp"` // Fixed: matches database column name
 }
 
 // ============================================================================
@@ -38,6 +38,15 @@ type UserView struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	LastLogin *time.Time `json:"last_login,omitempty"`
 	IsActive  bool       `json:"is_active"`
+}
+
+// LoginActivityView represents login activity for API responses
+type LoginActivityView struct {
+	ID        string    `json:"id"`
+	UserAgent string    `json:"user_agent"`
+	IP        string    `json:"ip"`
+	Timestamp time.Time `json:"timestamp"`
+	Location  string    `json:"location,omitempty"` // Optional: for IP geolocation
 }
 
 // ============================================================================
@@ -59,6 +68,18 @@ type RegisterRequest struct {
 
 // AuthResponse represents authentication response
 type AuthResponse struct {
-	Token string   `json:"token"`
-	User  UserView `json:"user"`
+	Token        string              `json:"token"`
+	User         UserView            `json:"user"`
+	LoginHistory []LoginActivityView `json:"login_history,omitempty"`
+}
+
+// RefreshTokenRequest represents token refresh request
+type RefreshTokenRequest struct {
+	Token string `json:"token" validate:"required"`
+}
+
+// ChangePasswordRequest represents password change request
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password" validate:"required"`
+	NewPassword     string `json:"new_password" validate:"required,min=6"`
 }

@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"strconv"
+
 	"simple-notes/internal/domain/dashboard"
 	"simple-notes/internal/shared/response"
 
@@ -22,24 +24,7 @@ func (h *Handler) GetStatistics(c fiber.Ctx) error {
 		return response.JSON(c, fiber.StatusInternalServerError, false, "Failed to get statistics", nil)
 	}
 
-	// Get average notes per user
-	avgNotes, err := h.service.GetAverageNotesPerUser()
-	if err != nil {
-		avgNotes = 0
-	}
-
-	// Create enhanced response with average notes
-	result := map[string]interface{}{
-		"totalUsers":          stats.TotalUsers,
-		"activeUsers":         stats.ActiveUsers,
-		"totalNotes":          stats.TotalNotes,
-		"averageNotesPerUser": avgNotes,
-		"newUsers":            stats.NewUsers,
-		"usersToday":          stats.UsersToday,
-		"notesToday":          stats.NotesToday,
-	}
-
-	return response.JSON(c, fiber.StatusOK, true, "Statistics retrieved successfully", result)
+	return response.JSON(c, fiber.StatusOK, true, "Statistics retrieved successfully", stats)
 }
 
 // GetUserAnalytics handles GET /api/v1/dashboard/analytics/users
@@ -74,7 +59,23 @@ func (h *Handler) GetSystemHealth(c fiber.Ctx) error {
 
 // GetRecentActivities handles GET /api/v1/dashboard/activities
 func (h *Handler) GetRecentActivities(c fiber.Ctx) error {
-	activities, err := h.service.GetRecentActivities()
+	// Parse pagination parameters
+	page := 1
+	limit := 20
+
+	if pageStr := c.Query("page"); pageStr != "" {
+		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+			page = p
+		}
+	}
+
+	if limitStr := c.Query("limit"); limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
+			limit = l
+		}
+	}
+
+	activities, err := h.service.GetRecentActivities(page, limit)
 	if err != nil {
 		return response.JSON(c, fiber.StatusInternalServerError, false, "Failed to get recent activities", nil)
 	}
@@ -99,10 +100,10 @@ func (h *Handler) UpdateDashboardConfig(c fiber.Ctx) error {
 	userID := c.Locals("userID").(string)
 
 	var req struct {
-		Theme           string   `json:"theme"`
-		RefreshInterval int      `json:"refreshInterval"`
-		Widgets         []string `json:"widgets"`
-		Layout          string   `json:"layout"`
+		Theme           string   `json:"theme" validate:"required,oneof=light dark"`
+		RefreshInterval int      `json:"refreshInterval" validate:"required,min=10,max=300"`
+		Widgets         []string `json:"widgets" validate:"required,min=1"`
+		Layout          string   `json:"layout" validate:"required,oneof=grid list"`
 	}
 
 	if err := c.Bind().Body(&req); err != nil {
