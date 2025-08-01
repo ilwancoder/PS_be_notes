@@ -20,11 +20,11 @@ func NewRepository(p *pgxpool.Pool) *Repository {
 // Create - Create new user (for registration)
 func (r *Repository) Create(u *auth.User) error {
 	query := `
-		INSERT INTO users (email, password_hash, role) 
-		VALUES ($1, $2, $3) 
+		INSERT INTO users (email, password_hash, role, status) 
+		VALUES ($1, $2, $3, $4) 
 		RETURNING id, created_at
 	`
-	return r.pool.QueryRow(context.Background(), query, u.Email, u.PasswordHash, u.Role).
+	return r.pool.QueryRow(context.Background(), query, u.Email, u.PasswordHash, u.Role, u.Status).
 		Scan(&u.ID, &u.CreatedAt)
 }
 
@@ -33,6 +33,18 @@ func (r *Repository) FindByEmail(email string) (*auth.User, error) {
 	user := &auth.User{}
 	query := `SELECT id, email, password_hash, role, status, created_at FROM users WHERE email = $1`
 	err := r.pool.QueryRow(context.Background(), query, email).
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Status, &user.CreatedAt)
+	if err != nil {
+		return nil, errs.ErrNotFound
+	}
+	return user, nil
+}
+
+// FindByID - Find user by ID
+func (r *Repository) FindByID(id string) (*auth.User, error) {
+	user := &auth.User{}
+	query := `SELECT id, email, password_hash, role, status, created_at FROM users WHERE id = $1`
+	err := r.pool.QueryRow(context.Background(), query, id).
 		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Status, &user.CreatedAt)
 	if err != nil {
 		return nil, errs.ErrNotFound

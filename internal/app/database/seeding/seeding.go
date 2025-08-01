@@ -27,7 +27,7 @@ func Run(pool *pgxpool.Pool, logg *zap.Logger) error {
 	}
 
 	if !exists {
-		if _, err := pool.Exec(ctx, `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'admin')`, email, string(hash)); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO users (email, password_hash, role, status) VALUES ($1, $2, 'admin', 'active')`, email, string(hash)); err != nil {
 			return err
 		}
 	}

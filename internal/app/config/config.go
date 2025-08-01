@@ -1,8 +1,9 @@
 package config
 
 import (
-	"os"
 	"errors"
+	"fmt"
+	"os"
 
 	"github.com/joho/godotenv"
 )
@@ -19,13 +20,16 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		DatabaseURL: os.Getenv("DATABASE_URL"),
-		JWTSecret:   os.Getenv("JWT_SECRET"),
+		JWTSecret:   getEnv("JWT_SECRET", "default-secret-key-for-dev"),
 		Port:        getEnv("PORT", "3000"),
 		Env:         getEnv("ENV", "production"),
 	}
 
-	if cfg.DatabaseURL == "" || cfg.JWTSecret == "" {
-		return nil, errors.New("DATABASE_URL and JWT_SECRET must be set")
+	if cfg.DatabaseURL == "" {
+		return nil, errors.New("DATABASE_URL must be set")
+	}
+	if cfg.JWTSecret == "default-secret-key-for-dev" {
+		fmt.Println("WARNING: Using default JWT secret for development. Set JWT_SECRET in .env for production.")
 	}
 
 	return cfg, nil

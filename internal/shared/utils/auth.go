@@ -7,8 +7,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-var jwtSecret = []byte("your-secret-key") // In production, use environment variable
-
 type Claims struct {
 	UserID string `json:"user_id"`
 	Role   string `json:"role"`
@@ -31,7 +29,7 @@ func CheckPassword(password, hashedPassword string) bool {
 }
 
 // GenerateToken generates a JWT token for a user
-func GenerateToken(userID, role string) (string, error) {
+func GenerateToken(userID, role string, secret []byte) (string, error) {
 	claims := &Claims{
 		UserID: userID,
 		Role:   role,
@@ -42,13 +40,13 @@ func GenerateToken(userID, role string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecret)
+	return token.SignedString(secret)
 }
 
 // ValidateToken validates a JWT token and returns the claims
-func ValidateToken(tokenString string) (*Claims, error) {
+func ValidateToken(tokenString string, secret []byte) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
-		return jwtSecret, nil
+		return secret, nil
 	})
 
 	if err != nil {

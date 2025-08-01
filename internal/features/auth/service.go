@@ -7,7 +7,6 @@ import (
 	"simple-notes/internal/shared/errs"
 	utils "simple-notes/internal/shared/utils"
 
-	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 )
 
@@ -97,7 +96,7 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 	}
 
 	// Generate JWT using shared auth utils
-	token, err := utils.GenerateToken(user.ID, user.Role)
+	token, err := utils.GenerateToken(user.ID, user.Role, []byte(s.secret))
 	if err != nil {
 		s.logger.Error("Failed to generate JWT token", zap.Error(err))
 		return "", errs.ErrInternal
@@ -113,56 +112,38 @@ func (s *Service) Login(email, password, userAgent, ip string) (string, error) {
 
 // Refresh - Generate new token from valid existing token
 func (s *Service) Refresh(token string) (string, error) {
-	// Parse and validate the token with the same secret used for signing
-	parsedToken, err := jwt.Parse(token, func(token *jwt.Token) (interface{}, error) {
-		// Validate the signing method
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			s.logger.Error("Unexpected signing method", zap.String("method", token.Header["alg"].(string)))
-			return nil, errs.ErrInvalidToken
-		}
-		return []byte(s.secret), nil
-	})
-
+	// Parse and validate the token using utils
+	parsedClaims, err := utils.ValidateToken(token, []byte(s.secret))
 	if err != nil {
-		s.logger.Warn("Invalid token refresh attempt", zap.Error(err))
+		s.logger.Warn("Invalid token refresh attempt", zap.Error(err), zap.String("token", token[0:10]+"..."))
 		return "", errs.ErrInvalidToken
 	}
 
-	// Extract claims
-	claims, ok := parsedToken.Claims.(jwt.MapClaims)
-	if !ok || !parsedToken.Valid {
-		s.logger.Warn("Invalid token claims")
-		return "", errs.ErrInvalidToken
-	}
+	s.logger.Info("Token claims", zap.String("user_id", parsedClaims.UserID), zap.String("role", parsedClaims.Role), zap.Time("exp", parsedClaims.ExpiresAt.Time))
 
 	// Check if token is expired (allow some grace period for refresh)
-	if exp, ok := claims["exp"].(float64); ok {
-		expirationTime := time.Unix(int64(exp), 0)
-		// Allow refresh up to 1 hour after expiration
-		if time.Now().After(expirationTime.Add(time.Hour)) {
-			s.logger.Warn("Token too old for refresh",
-				zap.Time("expired_at", expirationTime),
-				zap.Time("current_time", time.Now()),
-			)
-			return "", errs.ErrTokenExpired
-		}
+	if parsedClaims.ExpiresAt.Time.Before(time.Now().Add(time.Hour)) {
+		s.logger.Warn("Token too old for refresh",
+			zap.Time("expired_at", parsedClaims.ExpiresAt.Time),
+			zap.Time("current_time", time.Now()),
+		)
+		return "", errs.ErrTokenExpired
 	}
 
-	// Validate required claims
-	userID, ok := claims["sub"].(string)
-	if !ok || userID == "" {
+	userID := parsedClaims.UserID
+	role := parsedClaims.Role
+
+	if userID == "" {
 		s.logger.Warn("Missing or invalid user ID in token")
 		return "", errs.ErrInvalidToken
 	}
-
-	role, ok := claims["role"].(string)
-	if !ok || role == "" {
+	if role == "" {
 		s.logger.Warn("Missing or invalid role in token")
 		return "", errs.ErrInvalidToken
 	}
 
 	// Check if user is still active (optional additional security check)
-	user, err := s.repo.FindByEmail(userID) // This might need adjustment based on how user lookup works
+	user, err := s.repo.FindByID(userID)
 	if err == nil && user.Status != "active" {
 		s.logger.Warn("Token refresh attempt by inactive/suspended user",
 			zap.String("user_id", userID),
@@ -172,7 +153,7 @@ func (s *Service) Refresh(token string) (string, error) {
 	}
 
 	// Generate new token with extended expiry using shared auth utils
-	newToken, err := utils.GenerateToken(userID, role)
+	newToken, err := utils.GenerateToken(userID, role, []byte(s.secret))
 	if err != nil {
 		s.logger.Error("Failed to generate refreshed JWT token", zap.Error(err))
 		return "", errs.ErrInternal
