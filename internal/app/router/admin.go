@@ -16,11 +16,12 @@ Middleware: JWT + RequireRole("admin")
 package router
 
 import (
-	"github.com/gofiber/fiber/v3"
 	"simple-notes/internal/app/middleware"
 	"simple-notes/internal/features/dashboard"
 	"simple-notes/internal/features/notes"
 	"simple-notes/internal/features/user"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 // setupAdminRoutes configures routes that require admin privileges
@@ -53,27 +54,27 @@ func (r *Router) setupAdminRoutes(v1 fiber.Router) {
 		// GET /api/v1/dashboard/statistics
 		// Returns: Total Users, Active Users, Total Notes, Average Notes per User
 		dashboardGroup.Get("/statistics", dashboardHandler.GetStatistics)
-		
+
 		// User analytics endpoint
 		// GET /api/v1/dashboard/analytics/users
 		// Returns: User registration trends, demographics, activity patterns
 		dashboardGroup.Get("/analytics/users", dashboardHandler.GetUserAnalytics)
-		
+
 		// Notes analytics endpoint
 		// GET /api/v1/dashboard/analytics/notes
 		// Returns: Notes creation trends, activity patterns
 		dashboardGroup.Get("/analytics/notes", dashboardHandler.GetNotesAnalytics)
-		
+
 		// System health monitoring
 		// GET /api/v1/dashboard/health
 		// Returns: Database status, system uptime, resource usage
 		dashboardGroup.Get("/health", dashboardHandler.GetSystemHealth)
-		
+
 		// Recent activities log
 		// GET /api/v1/dashboard/activities
 		// Returns: Recent system activities and user actions
 		dashboardGroup.Get("/activities", dashboardHandler.GetRecentActivities)
-		
+
 		// Dashboard configuration
 		// GET /api/v1/dashboard/config
 		// PUT /api/v1/dashboard/config
@@ -84,18 +85,18 @@ func (r *Router) setupAdminRoutes(v1 fiber.Router) {
 	// User management routes (admin only)
 	userGroup := v1.Group("/users", adminMiddleware...)
 	{
-		// Basic user CRUD operations
-		userGroup.Post("/", userHandler.CreateUser)           // Create new user
-		userGroup.Get("/", userHandler.ListUsers)             // List all users (basic)
-		userGroup.Get("/:id", userHandler.GetUser)            // Get user by ID
-		userGroup.Put("/:id", userHandler.UpdateUser)         // Update user
-		userGroup.Delete("/:id", userHandler.DeleteUser)      // Delete user
-		userGroup.Patch("/:id/role", userHandler.ChangeUserRole) // Change user role
-		
 		// Enhanced user list with statistics
 		// GET /api/v1/users/stats
 		// Returns: User list with Role, Status, Notes count, Last Login, Created date
 		userGroup.Get("/stats", userHandler.ListUsersWithStats)
+
+		// Basic user CRUD operations
+		userGroup.Post("/", userHandler.CreateUser)              // Create new user
+		userGroup.Get("/", userHandler.ListUsers)                // List all users (basic)
+		userGroup.Get("/:id", userHandler.GetUser)               // Get user by ID
+		userGroup.Put("/:id", userHandler.UpdateUser)            // Update user
+		userGroup.Delete("/:id", userHandler.DeleteUser)         // Delete user
+		userGroup.Patch("/:id/role", userHandler.ChangeUserRole) // Change user role
 	}
 
 	// Admin management routes

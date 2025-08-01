@@ -71,17 +71,28 @@ func (s *Service) ListUsers(page, limit int) ([]*auth.User, int, error) {
 func (s *Service) ListUsersWithStats(page, limit int) (*UserListResponse, error) {
 	offset := (page - 1) * limit
 
+	s.logger.Info("Service: ListUsersWithStats called", 
+		zap.Int("page", page), 
+		zap.Int("limit", limit), 
+		zap.Int("offset", offset))
+
 	users, err := s.repo.ListAllWithStats(limit, offset)
 	if err != nil {
 		s.logger.Error("Failed to list users with stats", zap.Error(err))
 		return nil, errs.ErrInternal
 	}
 
+	s.logger.Info("Service: Users retrieved from repository", 
+		zap.Int("userCount", len(users)))
+
 	total, err := s.repo.CountUsers()
 	if err != nil {
 		s.logger.Error("Failed to count users", zap.Error(err))
 		return nil, errs.ErrInternal
 	}
+
+	s.logger.Info("Service: Total users counted", 
+		zap.Int("total", total))
 
 	response := &UserListResponse{
 		Users: users,
@@ -99,6 +110,7 @@ func (s *Service) ListUsersWithStats(page, limit int) (*UserListResponse, error)
 func (s *Service) GetUser(userID string) (*UserWithStats, error) {
 	user, err := s.repo.GetByIDWithStats(userID)
 	if err != nil {
+		s.logger.Error("Failed to get user by ID", zap.String("userID", userID), zap.Error(err))
 		return nil, errs.ErrNotFound
 	}
 	return user, nil

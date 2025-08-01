@@ -4,27 +4,27 @@ import (
 	"time"
 )
 
-// UserWithStats represents user data with additional statistics for admin view
+// UserWithStats represents a user with additional statistics
 type UserWithStats struct {
 	ID         string     `json:"id"`
 	Email      string     `json:"email"`
 	Role       string     `json:"role"`
-	Status     string     `json:"status"` // "active" or "inactive"
-	NotesCount int        `json:"notesCount"`
-	LastLogin  *time.Time `json:"lastLogin,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	Status     string     `json:"status"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	NotesCount int        `json:"notes_count"`
+	LastLogin  *time.Time `json:"last_login,omitempty"`
 }
 
-// UserListResponse represents the response for user list with pagination
-type UserListResponse struct {
-	Users      []UserWithStats `json:"users"`
-	Pagination PaginationInfo  `json:"pagination"`
-}
-
-// PaginationInfo represents pagination information
+// PaginationInfo represents pagination metadata
 type PaginationInfo struct {
 	Page  int `json:"page"`
 	Limit int `json:"limit"`
 	Total int `json:"total"`
+}
+
+// UserListResponse represents the response for user list with stats
+type UserListResponse struct {
+	Users      []UserWithStats `json:"users"`
+	Pagination PaginationInfo  `json:"pagination"`
 }

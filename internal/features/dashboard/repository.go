@@ -9,8 +9,9 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"simple-notes/internal/domain/dashboard"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Repository struct {
@@ -41,7 +42,7 @@ func (r *Repository) GetStatistics() (*dashboard.Statistics, error) {
 	query := `
 		SELECT COUNT(DISTINCT user_id) 
 		FROM login_activities 
-		WHERE timestamp > NOW() - INTERVAL '30 days'
+		WHERE login_timestamp > NOW() - INTERVAL '30 days'
 	`
 	err = r.pool.QueryRow(context.Background(), query).Scan(&stats.ActiveUsers)
 	if err != nil {
@@ -138,7 +139,7 @@ func (r *Repository) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
 	err = r.pool.QueryRow(context.Background(), `
 		SELECT COUNT(DISTINCT user_id) 
 		FROM login_activities 
-		WHERE timestamp > NOW() - INTERVAL '1 day'
+		WHERE login_timestamp > NOW() - INTERVAL '1 day'
 	`).Scan(&daily)
 	if err != nil {
 		daily = 0
@@ -148,7 +149,7 @@ func (r *Repository) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
 	err = r.pool.QueryRow(context.Background(), `
 		SELECT COUNT(DISTINCT user_id) 
 		FROM login_activities 
-		WHERE timestamp > NOW() - INTERVAL '7 days'
+		WHERE login_timestamp > NOW() - INTERVAL '7 days'
 	`).Scan(&weekly)
 	if err != nil {
 		weekly = 0
@@ -158,7 +159,7 @@ func (r *Repository) GetUserAnalytics() (*dashboard.UserAnalytics, error) {
 	err = r.pool.QueryRow(context.Background(), `
 		SELECT COUNT(DISTINCT user_id) 
 		FROM login_activities 
-		WHERE timestamp > NOW() - INTERVAL '30 days'
+		WHERE login_timestamp > NOW() - INTERVAL '30 days'
 	`).Scan(&monthly)
 	if err != nil {
 		monthly = 0
@@ -338,12 +339,12 @@ func (r *Repository) GetRecentActivities(page, limit int) (*dashboard.RecentActi
 			'user_login' as type,
 			la.user_id,
 			u.email,
-			la.timestamp,
+			la.login_timestamp,
 			la.ip,
 			la.user_agent
 		FROM login_activities la
 		JOIN users u ON la.user_id = u.id
-		ORDER BY la.timestamp DESC
+		ORDER BY la.login_timestamp DESC
 		LIMIT $1 OFFSET $2
 	`
 

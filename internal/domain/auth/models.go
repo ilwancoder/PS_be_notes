@@ -23,7 +23,7 @@ type LoginActivity struct {
 	UserID    string    `db:"user_id" json:"user_id"`
 	UserAgent string    `db:"user_agent" json:"user_agent"`
 	IP        string    `db:"ip" json:"ip"`
-	Timestamp time.Time `db:"timestamp" json:"timestamp"` // Fixed: matches database column name
+	Timestamp time.Time `db:"login_timestamp" json:"timestamp"` // Fixed: matches database column name
 }
 
 // ============================================================================

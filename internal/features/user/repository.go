@@ -74,6 +74,8 @@ func (r *Repository) ListAll(limit, offset int) ([]*auth.User, error) {
 
 // ListAllWithStats - List all users with statistics (admin operation)
 func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error) {
+	// FIXED: Use login_timestamp instead of created_at for login_activities table
+	// Based on migration 006_fix_login_activity_columns.up.sql
 	query := `
 		SELECT 
 			u.id,
@@ -83,7 +85,7 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 			u.updated_at,
 			COALESCE(n.notes_count, 0) as notes_count,
 			la.last_login,
-			u.status
+			COALESCE(u.status, 'active') as status
 		FROM users u
 		LEFT JOIN (
 			SELECT user_id, COUNT(*) as notes_count 
@@ -93,7 +95,7 @@ func (r *Repository) ListAllWithStats(limit, offset int) ([]UserWithStats, error
 		LEFT JOIN (
 			SELECT 
 				user_id, 
-				MAX(timestamp) as last_login
+				MAX(login_timestamp) as last_login
 			FROM login_activities 
 			GROUP BY user_id
 		) la ON u.id = la.user_id
@@ -172,6 +174,8 @@ func (r *Repository) Delete(userID string) error {
 
 // GetByIDWithStats - Get user with statistics by ID
 func (r *Repository) GetByIDWithStats(id string) (*UserWithStats, error) {
+	// FIXED: Use login_timestamp instead of created_at for login_activities table
+	// Based on migration 006_fix_login_activity_columns.up.sql
 	query := `
 		SELECT 
 			u.id,
@@ -181,7 +185,7 @@ func (r *Repository) GetByIDWithStats(id string) (*UserWithStats, error) {
 			u.updated_at,
 			COALESCE(n.notes_count, 0) as notes_count,
 			la.last_login,
-			u.status
+			COALESCE(u.status, 'active') as status
 		FROM users u
 		LEFT JOIN (
 			SELECT user_id, COUNT(*) as notes_count 
@@ -191,7 +195,7 @@ func (r *Repository) GetByIDWithStats(id string) (*UserWithStats, error) {
 		LEFT JOIN (
 			SELECT 
 				user_id, 
-				MAX(timestamp) as last_login
+				MAX(login_timestamp) as last_login
 			FROM login_activities 
 			GROUP BY user_id
 		) la ON u.id = la.user_id

@@ -5,6 +5,6 @@
 DROP INDEX IF EXISTS idx_login_activities_timestamp;
 DROP INDEX IF EXISTS idx_login_activities_user_id;
 
--- Rename timestamp back to login_time
+-- Rename login_timestamp back to login_time
 ALTER TABLE login_activities 
-RENAME COLUMN timestamp TO login_time;
+RENAME COLUMN login_timestamp TO login_time;

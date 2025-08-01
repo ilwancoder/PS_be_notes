@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
+	"go.uber.org/zap"
 )
 
 type Handler struct {
@@ -94,10 +95,28 @@ func (h *Handler) ListUsersWithStats(c fiber.Ctx) error {
 		limit = 10
 	}
 
+	// Add debug logging
+	h.service.logger.Info("ListUsersWithStats called", 
+		zap.Int("page", page), 
+		zap.Int("limit", limit))
+
 	result, err := h.service.ListUsersWithStats(page, limit)
 	if err != nil {
-		return response.JSON(c, fiber.StatusInternalServerError, false, err.Error(), nil)
+		// Log error for debugging but don't expose internal errors to user
+		h.service.logger.Error("Failed to list users with stats", zap.Error(err))
+		
+		// Check if it's a "not found" error and return appropriate response
+		if errors.Is(err, errs.ErrNotFound) {
+			return response.JSON(c, fiber.StatusNotFound, false, "No users found", nil)
+		}
+		
+		return response.JSON(c, fiber.StatusInternalServerError, false, "Failed to retrieve users", nil)
 	}
+
+	// Add debug logging for successful response
+	h.service.logger.Info("ListUsersWithStats successful", 
+		zap.Int("userCount", len(result.Users)),
+		zap.Int("total", result.Pagination.Total))
 
 	return response.JSON(c, fiber.StatusOK, true, "Users with statistics retrieved successfully", result)
 }
@@ -111,7 +130,10 @@ func (h *Handler) GetUser(c fiber.Ctx) error {
 
 	user, err := h.service.GetUser(userID)
 	if err != nil {
-		return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
+		if errors.Is(err, errs.ErrNotFound) {
+			return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
+		}
+		return response.JSON(c, fiber.StatusInternalServerError, false, "Failed to retrieve user", nil)
 	}
 
 	return response.JSON(c, fiber.StatusOK, true, "User retrieved successfully", user)
@@ -142,6 +164,9 @@ func (h *Handler) UpdateUser(c fiber.Ctx) error {
 		if errors.Is(err, errs.ErrUserExists) {
 			return response.JSON(c, fiber.StatusConflict, false, "Email already exists", nil)
 		}
+		if errors.Is(err, errs.ErrNotFound) {
+			return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
+		}
 		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
 
@@ -157,6 +182,9 @@ func (h *Handler) DeleteUser(c fiber.Ctx) error {
 
 	err := h.service.DeleteUser(userID)
 	if err != nil {
+		if errors.Is(err, errs.ErrNotFound) {
+			return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
+		}
 		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
 
@@ -183,6 +211,9 @@ func (h *Handler) ChangeUserRole(c fiber.Ctx) error {
 
 	user, err := h.service.ChangeUserRole(userID, req.Role)
 	if err != nil {
+		if errors.Is(err, errs.ErrNotFound) {
+			return response.JSON(c, fiber.StatusNotFound, false, "User not found", nil)
+		}
 		return response.JSON(c, fiber.StatusBadRequest, false, err.Error(), nil)
 	}
 

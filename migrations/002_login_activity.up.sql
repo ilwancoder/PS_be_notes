@@ -1,6 +1,6 @@
 -- 002_login_activity.up.sql
 
-CREATE TABLE login_activities (
+CREATE TABLE IF NOT EXISTS login_activities (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id),
     login_time TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

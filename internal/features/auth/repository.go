@@ -45,7 +45,7 @@ func (r *Repository) CreateLoginActivity(activity *auth.LoginActivity) error {
 	query := `
 		INSERT INTO login_activities (user_id, user_agent, ip) 
 		VALUES ($1, $2, $3)
-		RETURNING id, timestamp
+		RETURNING id, login_timestamp
 	`
 	return r.pool.QueryRow(context.Background(), query,
 		activity.UserID, activity.UserAgent, activity.IP).
@@ -55,10 +55,10 @@ func (r *Repository) CreateLoginActivity(activity *auth.LoginActivity) error {
 // GetUserLoginHistory - Get user's login history (optional utility method)
 func (r *Repository) GetUserLoginHistory(userID string, limit int) ([]*auth.LoginActivity, error) {
 	query := `
-		SELECT id, user_id, user_agent, ip, timestamp 
+		SELECT id, user_id, user_agent, ip, login_timestamp 
 		FROM login_activities 
 		WHERE user_id = $1 
-		ORDER BY timestamp DESC 
+		ORDER BY login_timestamp DESC 
 		LIMIT $2
 	`
 
@@ -91,10 +91,10 @@ func (r *Repository) GetUserLoginHistory(userID string, limit int) ([]*auth.Logi
 func (r *Repository) GetLastLoginTime(userID string) (*auth.LoginActivity, error) {
 	activity := &auth.LoginActivity{}
 	query := `
-		SELECT id, user_id, user_agent, ip, timestamp 
+		SELECT id, user_id, user_agent, ip, login_timestamp 
 		FROM login_activities 
 		WHERE user_id = $1 
-		ORDER BY timestamp DESC 
+		ORDER BY login_timestamp DESC 
 		LIMIT 1
 	`
 
